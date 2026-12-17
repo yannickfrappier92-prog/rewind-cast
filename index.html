@@ -66,6 +66,59 @@
   /* Pause : gros « ▌▌ PAUSE » par-dessus l'image. */
   #pause { background: rgba(5,3,8,.35); }
   #pause .big { position: absolute; left: 0; right: 0; top: 42%; text-align: center; font-size: 10vh; }
+  body.searching #pause { display: none; }
+
+  /* Affichages dessinés ici (plus incrustés dans la vidéo par le PC) :
+     tout de suite, carrés égaux, couleurs du style choisi. */
+  .hud { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+  #info { display: none; }
+  #info.on { display: block; }
+  .tl { position: absolute; left: 4.5%; top: 6.5%; right: 30%; font-size: 5vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tl small, .tr small { display: block; font-size: 3.2vh; margin-top: 1vh; color: var(--yellow); text-shadow: .3vh .3vh 0 rgba(0,0,0,.6); }
+  .tr { position: absolute; right: 4.5%; top: 6.5%; font-size: 5vh; text-align: right; }
+  .tr small { color: #fff; }
+  .prog { position: absolute; left: 4%; right: 4%; bottom: 7%; display: flex; gap: .45vw; height: 2.6vh; }
+  .prog i { flex: 1; background: rgba(255,255,255,.22); box-shadow: 0 0 0 .1vh rgba(0,0,0,.5); }
+  .prog i.on { background: var(--accent); box-shadow: 0 0 1.2vh var(--accent); }
+  .left { position: absolute; right: 4.5%; bottom: calc(7% + 4.2vh); font-size: 3.4vh; }
+  #vol { display: none; position: absolute; left: 0; right: 0; top: 70%; text-align: center; }
+  #vol.on { display: block; }
+  #vol .row { display: inline-flex; align-items: center; gap: 2vh; font-size: 4.2vh; }
+  #vol .blocks { display: flex; gap: .5vh; }
+  #vol .blocks i { width: 2.6vh; height: 3.6vh; background: rgba(255,255,255,.22); }
+  #vol .blocks i.on { background: var(--second); box-shadow: 0 0 1vh var(--second); }
+
+  /* ◀◀ / ▶▶ : grain et lignes de tracking qui roulent, comme une cassette. */
+  #search { display: none; }
+  body.searching #search { display: block; }
+  #search .label { position: absolute; left: 4.5%; top: 6.5%; font-size: 7vh; }
+  body.info #search .label { display: none; }
+  .grain { position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(255,255,255,.07) 0 .15vh, transparent .15vh .45vh); animation: jit .12s steps(2) infinite; }
+  @keyframes jit { 50% { transform: translateY(.2vh); } }
+  .trk { position: absolute; left: 0; right: 0; height: 3vh; background: linear-gradient(90deg, transparent, rgba(255,255,255,.55) 20%, rgba(255,255,255,.15) 50%, rgba(255,255,255,.6) 80%, transparent); filter: blur(.25vh); animation: roll 1.6s linear infinite; }
+  .trk.b { height: 1vh; animation-duration: 2.3s; animation-delay: -.8s; opacity: .6; }
+  @keyframes roll { from { top: 105%; } to { top: -10%; } }
+
+  /* EJECT : le magnétoscope, la cassette sort (avec le son), puis noir
+     et retour à l'écran titre. */
+  #eject { display: none; position: absolute; inset: 0; z-index: 8; background: #070410; }
+  #eject.on { display: block; animation: ejIn .25s ease-out both, ejOut .35s ease-in 2s both; }
+  @keyframes ejIn { from { opacity: 0; } }
+  @keyframes ejOut { to { background: #000; } }
+  #eject .vcr { position: absolute; left: 19%; width: 62%; top: 26%; aspect-ratio: 640 / 340; }
+  #eject .body { position: absolute; left: 0; right: 0; top: 40%; height: 48%; border-radius: 1.2vh;
+    background: linear-gradient(#2a2238, #17121f); border: .3vh solid #3a3050; box-shadow: 0 0 4vh rgba(0,0,0,.6); }
+  #eject .slot { position: absolute; left: 17%; right: 17%; top: 22%; height: 18%; background: #05030a; border: .2vh solid #000; }
+  #eject .led { position: absolute; right: 6%; top: 30%; width: 1.4vh; height: 1.4vh; border-radius: 50%; background: var(--second); box-shadow: 0 0 1.4vh var(--second); }
+  #eject .brand { position: absolute; left: 6%; bottom: 14%; font-size: 2.6vh; letter-spacing: .5vh; color: var(--accent); }
+  #eject .tape { position: absolute; left: 21%; right: 21%; height: 40%; top: 50%; opacity: 0; background: #151515; border: .3vh solid #2d2d2d; border-radius: .6vh; }
+  #eject.on .tape { animation: tapeOut .6s cubic-bezier(.2,.8,.3,1) 1.24s both; }
+  @keyframes tapeOut { 0% { top: 50%; opacity: 1; } 100% { top: 4%; opacity: 1; } }
+  #eject .tape .lbl { position: absolute; left: 10%; right: 10%; top: 16%; height: 42%; background: var(--accent); color: #070410;
+    font-size: 2.4vh; font-weight: bold; display: flex; align-items: center; justify-content: center; overflow: hidden; white-space: nowrap; padding: 0 1vh; }
+  #eject .front { position: absolute; left: 0; right: 0; top: 40%; height: 48%; border-radius: 1.2vh; pointer-events: none;
+    clip-path: polygon(0 calc(22% + 18% * 1), 100% calc(22% + 18% * 1), 100% 100%, 0 100%); background: inherit; }
+  #eject .what { position: absolute; left: 0; right: 0; top: 82%; text-align: center; font-size: 3.6vh; color: var(--second); }
 </style>
 </head>
 <body data-screen="idle">
@@ -87,6 +140,30 @@
 
   <div id="pause" class="layer">
     <div class="big osd">▌▌ PAUSE</div>
+  </div>
+
+  <div id="search" class="hud">
+    <div class="grain"></div><div class="trk"></div><div class="trk b"></div>
+    <div class="label osd" id="searchLabel"></div>
+  </div>
+
+  <div id="info" class="hud">
+    <div class="tl osd"><span id="iHead"></span>&nbsp; <span id="iTitle"></span><small id="iSub"></small></div>
+    <div class="tr osd"><span id="iClock"></span><small id="iChap"></small></div>
+    <div class="left osd" id="iLeft"></div>
+    <div class="prog" id="iProg"></div>
+  </div>
+
+  <div id="vol" class="hud">
+    <div class="row osd"><span>VOL</span><span class="blocks" id="vBlocks"></span><span id="vNum"></span></div>
+  </div>
+
+  <div id="eject">
+    <div class="vcr">
+      <div class="tape"><div class="lbl" id="ejTitle">REWIND</div></div>
+      <div class="body"><div class="slot"></div><div class="led"></div><div class="brand">REWIND</div></div>
+    </div>
+    <div class="what osd">⏏ EJECT</div>
   </div>
 
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
@@ -176,12 +253,94 @@ function updateStatus() {
 intro.addEventListener('timeupdate', updateStatus);
 intro.addEventListener('ended', updateStatus);
 
+/* Reprend l'écran titre qui bouge (après un film ou EJECT). Le Chromecast
+   vient de libérer son décodeur : si ça refuse, on recharge et on réessaie. */
+function resumeLoop() {
+  if (!looping) { startLoop(); return; }
+  intro.play().catch(() => {
+    setTimeout(() => {
+      intro.load();
+      intro.currentTime = loopAt;
+      intro.play().catch(() => {});
+    }, 400);
+  });
+}
+
 function show(screen) {
   document.body.dataset.screen = screen;
   // Pendant le film, la boucle s'arrête (le Chromecast garde ses forces).
   if (screen === 'play' || screen === 'pause') intro.pause();
-  else if (looping) intro.play().catch(() => {});
+  else if (introStarted && (looping || screen !== 'idle' || titleShown())) resumeLoop();
+  if (screen === 'idle') {
+    // Plus rien ne joue : on efface les affichages du film.
+    setSearch(null);
+    setInfo(null);
+  }
   updateStatus();
+}
+
+/* ---- Affichages envoyés par Rewind (barre, volume, ◀◀ ▶▶, EJECT) ---- */
+const BLOCKS = 40;
+for (let i = 0; i < BLOCKS; i++) $('iProg').appendChild(document.createElement('i'));
+for (let i = 0; i < 20; i++) $('vBlocks').appendChild(document.createElement('i'));
+
+function setInfo(m) {
+  const box = $('info');
+  document.body.classList.toggle('info', !!m);
+  if (!m) { box.classList.remove('on'); return; }
+  $('iHead').textContent = m.head || '';
+  $('iTitle').textContent = m.title || '';
+  $('iSub').textContent = m.sub || '';
+  $('iClock').textContent = m.clock || '';
+  $('iChap').textContent = m.chapter || '';
+  $('iLeft').textContent = m.left || '';
+  const done = Math.round((Number(m.done) || 0) * BLOCKS);
+  [...$('iProg').children].forEach((b, i) => b.classList.toggle('on', i < done));
+  box.classList.add('on');
+}
+
+let volTimer = 0;
+function setVolume(v, muted) {
+  const on = muted ? 0 : Math.max(0, Math.min(20, Math.round(v / 5)));
+  [...$('vBlocks').children].forEach((b, i) => b.classList.toggle('on', i < on));
+  $('vNum').textContent = muted ? (lang === 'en' ? 'MUTE' : 'MUET') : String(v);
+  $('vol').classList.add('on');
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => $('vol').classList.remove('on'), 2500);
+}
+
+function setSearch(label) {
+  document.body.classList.toggle('searching', !!label);
+  $('searchLabel').textContent = label || '';
+}
+
+const ejectSound = new Audio('eject.wav');
+let ejectTimer = 0;
+function eject(title) {
+  setSearch(null);
+  setInfo(null);
+  $('ejTitle').textContent = title || 'REWIND';
+  const e = $('eject');
+  e.classList.remove('on');
+  void e.offsetWidth; // relance l'animation
+  e.classList.add('on');
+  try { ejectSound.currentTime = 0; ejectSound.play().catch(() => {}); } catch (_) {}
+  clearTimeout(ejectTimer);
+  ejectTimer = setTimeout(() => {
+    e.classList.remove('on');
+    show('idle');
+  }, 2350);
+}
+
+function onMessage(d) {
+  if (!d) return;
+  switch (d.type) {
+    case 'INFO': setInfo(d.info); break;
+    case 'VOLUME': setVolume(Number(d.volume) || 0, d.muted === true); break;
+    case 'SEARCH': setSearch(d.label); break;
+    case 'EJECT': eject(d.title); break;
+    default: applySkin(d);
+  }
 }
 
 function loading(title) {
@@ -196,6 +355,12 @@ if (q.has('demo') || typeof cast === 'undefined') {
   applySkin({ neon: q.get('neon') === '1', holiday: q.get('h') || 'none', lang: q.get('lang') || 'fr' });
   const d = q.get('demo') || 'idle';
   if (d === 'load') loading(q.get('title') || 'Retour vers le futur');
+  else if (d === 'info' || d === 'ff' || d === 'vol') {
+    skipIntro(); show('play');
+    setInfo({ head: d === 'ff' ? '▶▶ FF ×5' : '❚❚ PAUSE', title: 'JOHN WICK: CHAPTER 4', sub: 'CHAPITRE 3', clock: '0:15:01', chapter: 'LE CONTINENTAL', done: 0.09, left: '−2:34:59' });
+    if (d === 'ff') setSearch('▶▶ FF ×5');
+    if (d === 'vol') setVolume(60, false);
+  } else if (d === 'eject') { skipIntro(); show('play'); setTimeout(() => eject('JOHN WICK'), 600); }
   else if (d !== 'idle') { skipIntro(); show(d); }
 } else {
   const ctx = cast.framework.CastReceiverContext.getInstance();
@@ -203,7 +368,7 @@ if (q.has('demo') || typeof cast === 'undefined') {
   const E = cast.framework.events.EventType;
   pm.setMediaElement($('v'));
 
-  ctx.addCustomMessageListener(NS, e => applySkin(e.data));
+  ctx.addCustomMessageListener(NS, e => onMessage(e.data));
   // Rewind envoie son habillage dès la connexion ; sans nouvelles, VHS.
   setTimeout(() => { if (!introStarted) startIntro(false, 'none'); }, 2500);
 
@@ -217,7 +382,8 @@ if (q.has('demo') || typeof cast === 'undefined') {
   pm.addEventListener(E.PLAYING, () => show('play'));
   pm.addEventListener(E.PAUSE, () => show('pause'));
   for (const t of [E.ENDED, E.ERROR, E.MEDIA_FINISHED, E.REQUEST_STOP]) {
-    pm.addEventListener(t, () => show('idle'));
+    // Pendant EJECT, l'écran titre revient à la fin de l'animation.
+    pm.addEventListener(t, () => { if (!$('eject').classList.contains('on')) show('idle'); });
   }
 
   const o = new cast.framework.CastReceiverOptions();
