@@ -88,6 +88,13 @@
   #vol .blocks i { width: 2.6vh; height: 3.6vh; background: rgba(255,255,255,.22); }
   #vol .blocks i.on { background: var(--second); box-shadow: 0 0 1vh var(--second); }
 
+  /* Changement de vitesse (◀◀ ▶▶ PLAY) : la télé recharge la vidéo ; au
+     lieu du noir, de la neige VHS avec les lignes, comme un magnétoscope
+     qui change de mode. */
+  #snow { position: absolute; inset: 0; z-index: 4; display: none; background: #0b0a10; }
+  body.snow #snow { display: block; }
+  #snowCanvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; filter: blur(.6px); }
+  #snow .label { position: absolute; left: 4.5%; top: 6.5%; font-size: 7vh; }
   /* ◀◀ / ▶▶ : grain et lignes de tracking qui roulent, comme une cassette. */
   #search { display: none; }
   body.searching #search { display: block; }
@@ -101,10 +108,9 @@
 
   /* EJECT : exactement l'animation du lecteur du PC (EjectPainter de
      lib/player/eject_animation.dart, redessinée ici), avec son son. */
-  #eject { display: none; position: absolute; inset: 0; z-index: 8; background: #070410; }
-  #eject.on { display: block; }
-  #ejCanvas { position: absolute; left: 19%; width: 62%; top: 50%; transform: translateY(-50%); aspect-ratio: 640 / 340; }
-  #ejDark { position: absolute; inset: 0; background: #000; opacity: 0; }
+  #ejCanvas { position: absolute; left: 19%; width: 62%; top: 50%; transform: translateY(-50%); aspect-ratio: 640 / 340; z-index: 8; pointer-events: none; display: none; }
+  body.ejecting #ejCanvas { display: block; }
+  body.ejecting .status { visibility: hidden; }
 </style>
 </head>
 <body data-screen="idle">
@@ -128,6 +134,8 @@
     <div class="big osd">▌▌ PAUSE</div>
   </div>
 
+  <div id="snow"><canvas id="snowCanvas" width="160" height="90"></canvas><div class="grain"></div><div class="trk"></div><div class="trk b"></div><div class="label osd" id="snowLabel"></div></div>
+
   <div id="search" class="hud">
     <div class="grain"></div><div class="trk"></div><div class="trk b"></div>
     <div class="label osd" id="searchLabel"></div>
@@ -144,7 +152,7 @@
     <div class="row osd"><span>VOL</span><span class="blocks" id="vBlocks"></span><span id="vNum"></span></div>
   </div>
 
-  <div id="eject"><canvas id="ejCanvas" width="1280" height="680"></canvas><div id="ejDark"></div></div>
+  <canvas id="ejCanvas" width="1280" height="680"></canvas>
 
 <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
 <script>
@@ -166,6 +174,7 @@ const w = k => (words[lang] || words.fr)[k];
 
 const holidays = ['none', 'christmas', 'halloween', 'valentine', 'easter', 'newYear'];
 let introStarted = false;
+let introName = 'intro/regular_none';
 
 function applySkin(s) {
   if (!s) return;
@@ -184,6 +193,7 @@ function applySkin(s) {
 function startIntro(neon, holiday) {
   introStarted = true;
   const name = `intro/${neon ? 'neon' : 'regular'}_${holiday}`;
+  introName = name;
   loopAt = holiday === 'christmas' || holiday === 'halloween' ? 7 : 5;
   intro.src = `${name}_full.mp4`;
   let go = false;
@@ -233,23 +243,37 @@ function updateStatus() {
 intro.addEventListener('timeupdate', updateStatus);
 intro.addEventListener('ended', updateStatus);
 
-/* Reprend l'écran titre qui bouge (après un film ou EJECT). Le Chromecast
-   vient de libérer son décodeur : si ça refuse, on recharge et on réessaie. */
+/* Reprend l'écran titre qui bouge (après un film ou EJECT). Après un film,
+   le Chromecast a prêté son unique décodeur au film : play() « réussit »
+   mais l'image reste noire. On recharge donc la vidéo et on repart du début
+   de la boucle, avec quelques essais si le film n'a pas fini de la rendre. */
+let filmPlayed = false;
+function playIntroAt(src, at, tries = 0) {
+  const go = () => {
+    try { intro.currentTime = at; } catch (_) {}
+    intro.play().catch(() => {
+      if (tries < 6) setTimeout(() => playIntroAt(src, at, tries + 1), 400);
+    });
+  };
+  if (intro.getAttribute('src') !== src) intro.src = src; else intro.load();
+  if (intro.readyState >= 1) go();
+  else intro.addEventListener('loadedmetadata', go, { once: true });
+}
 function resumeLoop() {
   if (!looping) { startLoop(); return; }
-  intro.play().catch(() => {
-    setTimeout(() => {
-      intro.load();
-      intro.currentTime = loopAt;
-      intro.play().catch(() => {});
-    }, 400);
-  });
+  if (filmPlayed) {
+    filmPlayed = false;
+    playIntroAt(intro.getAttribute('src'), loopAt);
+    return;
+  }
+  intro.play().catch(() => playIntroAt(intro.getAttribute('src'), loopAt));
 }
 
 function show(screen) {
   document.body.dataset.screen = screen;
   // Pendant le film, la boucle s'arrête (le Chromecast garde ses forces).
-  if (screen === 'play' || screen === 'pause') intro.pause();
+  if (screen === 'play' || screen === 'pause') { intro.pause(); filmPlayed = true; }
+  else if (ejecting) { /* la vidéo EJECT joue déjà */ }
   else if (introStarted && (looping || screen !== 'idle' || titleShown())) resumeLoop();
   if (screen === 'idle') {
     // Plus rien ne joue : on efface les affichages du film.
@@ -289,211 +313,116 @@ function setVolume(v, muted) {
   volTimer = setTimeout(() => $('vol').classList.remove('on'), 2500);
 }
 
+
+/* Neige VHS pendant que la télé recharge la vidéo (◀◀ ▶▶ PLAY). */
+let searchAt = 0, snowRun = 0, snowLabel = '';
+function snowOn() {
+  $('snowLabel').textContent = snowLabel;
+  if (document.body.classList.contains('snow')) return;
+  document.body.classList.add('snow');
+  const cv = $('snowCanvas'), c = cv.getContext('2d');
+  const img = c.createImageData(cv.width, cv.height);
+  const run = ++snowRun;
+  const frame = () => {
+    if (run !== snowRun) return;
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const v = Math.random() * 255 | 0;
+      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
+    }
+    c.putImageData(img, 0, 0);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  // Jamais coincé : 12 s au plus.
+  setTimeout(() => { if (run === snowRun) snowOff(); }, 12000);
+}
+function snowOff() {
+  snowRun++;
+  document.body.classList.remove('snow');
+}
+
 function setSearch(label) {
+  searchAt = Date.now();
+  snowLabel = label || (lang === 'en' ? '▶ PLAY' : '▶ PLAY');
   document.body.classList.toggle('searching', !!label);
   $('searchLabel').textContent = label || '';
 }
 
 /* ---- EJECT : la même animation que le lecteur du PC ----
-   Traduction fidèle d'EjectPainter (lib/player/eject_animation.dart) :
-   dessin prévu sur 640 × 340, calé sur le son eject.wav. */
-const EJ = { dur: 2.35, fadeIn: 0.25, fadeOutStart: 2.0, fadeOut: 0.35 };
-const INK = '#05030A', CYAN = '#3EE0FF', YELLOW = '#F2C14E';
-const EJ_LABEL = 'See You Next Time :)';
+   Une vidéo par style et par fête (<style>_<fête>_eject.mp4, faite par
+   tool/cast_eject.sh à partir d'EjectPainter) : l'animation avec son son,
+   puis l'écran titre qui bouge, dans le même fichier. Décodée par la puce
+   vidéo : fluide et son calé (le dessin en direct saccadait). La page écrit
+   seulement le titre du film sur la tranche de la cassette, calé sur la
+   vidéo (même calcul qu'EjectPainter : dessin prévu sur 640 × 340). */
+const EJECT_LEN = 2.35;
 const cx0 = 320, cy0 = 150, DY = 0.42, PERSP = 0.0013;
-const FL = 24, FR = 616, FT = 116, FB = 296;
-const SL = 178, SR = 462, ST = 142, SB = 190;
-const CL = 188, CR = 452, CT = 146, CB = 186;
-const DEPTH = 170;
+const CL = 188, CR = 452, CB = 186, DEPTH = 170;
 const P = (x, y, d = 0) => { const s = 1 + d * PERSP; return [cx0 + (x - cx0) * s, cy0 + (y - cy0) * s + d * DY]; };
-const R = (l, t, r, b) => [[l, t], [r, t], [r, b], [l, b]];
-
-function ejPoly(c, pts, fill, ink = 2.2) {
-  c.beginPath();
-  pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-  c.closePath();
-  c.fillStyle = fill; c.fill();
-  if (ink > 0) { c.strokeStyle = INK; c.lineWidth = ink; c.lineJoin = 'round'; c.stroke(); }
-}
-function ejLine(c, a, b, color, w) {
-  c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]);
-  c.strokeStyle = color; c.lineWidth = w; c.lineCap = 'round'; c.stroke();
-}
-function ejText(c, s, at, size, color, o = {}) {
-  const fam = o.font ? `'${o.font}', 'Patrick Hand', cursive` : `'Cascadia Mono', Consolas, monospace`;
-  c.save();
-  c.font = `${o.italic ? 'italic ' : ''}${o.bold ? '700 ' : '400 '}${size}px ${fam}`;
-  if ('letterSpacing' in c) c.letterSpacing = `${o.spacing || 0}px`;
-  const w = c.measureText(s).width + (('letterSpacing' in c) ? 0 : (o.spacing || 0) * s.length);
-  c.translate(at[0], at[1]);
-  const squeeze = o.fitWidth && w > o.fitWidth ? o.fitWidth / w : 1;
-  c.scale(squeeze, o.scaleY || 1);
-  c.fillStyle = color;
-  c.textBaseline = 'alphabetic';
-  c.fillText(s, o.center ? -w / 2 : 0, 0);
-  c.restore();
-}
 const outCurve = x => x < 0.25
   ? 0.42 * (x / 0.25) * (x / 0.25)
   : 0.42 + 0.58 * (1 - Math.pow(1 - (x - 0.25) / 0.75, 2.6));
 
-function ejVcr(c, osd, osdColor, led, ej, accent) {
-  ejPoly(c, [[FL, FT], [FR, FT], [FR - 34, FT - 40], [FL + 34, FT - 40]], '#2E2052');
-  ejLine(c, [FL + 40, FT - 34], [FR - 40, FT - 34], '#4A3A7A', 1.5);
-  ejPoly(c, R(FL, FT, FR, FB), '#22183E');
-  c.fillStyle = '#1A1232'; c.fillRect(FL + 1, 236, FR - FL - 2, FB - 1 - 236);
-  ejLine(c, [FL + 6, FT + 5], [FR - 6, FT + 5], '#6E5CA8', 2.5);
-  ejPoly(c, [[FL + 30, FB], [FL + 74, FB], [FL + 70, FB + 10], [FL + 34, FB + 10]], '#0B0714', 1.5);
-  ejPoly(c, [[FR - 74, FB], [FR - 30, FB], [FR - 34, FB + 10], [FR - 70, FB + 10]], '#0B0714', 1.5);
-  ejPoly(c, R(SL - 14, ST - 12, SR + 14, SB + 12), '#170F2C', 2);
-  ejLine(c, [SL - 12, SB + 10], [SR + 12, SB + 10], '#3B2D66', 2);
-  ejPoly(c, R(SL, ST, SR, SB), '#030208', 2);
-  ejPoly(c, R(44, 146, 160, 182), '#050308', 2);
-  ejText(c, osd, [102, 170], 14, osdColor, { bold: true, spacing: 2, center: true });
-  if (led) { c.beginPath(); c.arc(56, 204, 9, 0, Math.PI * 2); c.fillStyle = 'rgba(255,59,92,.3)'; c.fill(); }
-  c.beginPath(); c.ellipse(56, 204, 6, 3.4, 0, 0, Math.PI * 2);
-  c.fillStyle = led ? '#FF3B5C' : '#4A1A28'; c.fill();
-  c.strokeStyle = INK; c.lineWidth = 1.4; c.stroke();
-  for (const x of [78, 108, 138]) ejLine(c, [x, 204], [x + 18, 204], '#CFC6E2', 4);
-  const labels = ['◀◀', '▶', '▶▶'];
-  for (let i = 0; i < 3; i++) {
-    const x = 482 + i * 40;
-    ejPoly(c, R(x, 148, x + 34, 164), '#2A1A48', 1.4);
-    ejText(c, labels[i], [x + 17, 160], 9, '#9C8FB8', { center: true });
-  }
-  ejPoly(c, R(482, 172, 596, 190), ej ? '#FFFFFF' : accent, 1.4);
-  ejText(c, '⏏ EJECT', [539, 185], 9, '#1A1030', { bold: true, center: true });
-  ejText(c, 'REWIND', [44, 276], 22, '#9C8FB8', { bold: true, italic: true });
-  ejText(c, 'HQ  VIDEO CASSETTE RECORDER', [142, 275], 9, '#6B5E8C', { spacing: 2 });
-}
-
-function ejFlap(c, o) {
-  if (o >= 0.99) return;
-  const bottom = ST + 2 + (SB - ST - 4) * Math.cos(o * Math.PI / 2);
-  const sh = Math.round(42 - 30 * o);
-  ejPoly(c, R(SL + 2, ST + 2, SR - 2, bottom), `rgb(${sh},${Math.round(sh * 0.7)},${sh + 34})`, 1.6);
-  if (o < 0.3) ejLine(c, [SL + 10, ST + 9], [SR - 10, ST + 9], '#4E3E82', 1.6);
-}
-
-function ejCassette(c, d, title) {
-  if (d <= -40) return;
-  if (d < 0) {
-    c.save();
-    c.globalAlpha = (1 + d / 40) * 0.5;
-    ejPoly(c, R(CL, CT, CR, CB), '#100E18', 1.6);
-    ejPoly(c, R(CL + 22, CT + 8, CR - 22, CB - 8), '#8A8698', 1);
-    c.restore();
-    return;
-  }
-  ejPoly(c, [P(CL, CT), P(CR, CT), P(CR, CT, d), P(CL, CT, d)], '#15131F');
-  for (let i = 1; i < 10; i++) {
-    const x = CL + (CR - CL) * i / 10;
-    ejLine(c, P(x, CT), P(x, CT, d), '#1E1B2C', 1);
-  }
-  if (d > 30) {
-    const back = Math.max(4, d - 130), front = d - 14, split = CR - 58;
-    ejPoly(c, [P(CL + 34, CT, back), P(split, CT, back), P(split, CT, front), P(CL + 34, CT, front)], '#F2E4C8', 1.4);
-    ejPoly(c, [P(split, CT, back), P(CR - 34, CT, back), P(CR - 34, CT, front), P(split, CT, front)], '#E8C9A0', 1.4);
-    const mid = (back + front) / 2;
-    const m = P((CL + 34 + split) / 2, CT, mid);
-    const s = 1 + mid * PERSP;
-    ejText(c, EJ_LABEL, [m[0], m[1] + 6 * s * 0.62], 15 * s, '#3A2A5E',
-      { italic: true, center: true, font: 'Segoe Print', scaleY: 0.62, fitWidth: (split - CL - 44) * s });
-  }
-  const sd = Math.min(d, 60);
-  const a = P(CL, CT), b = P(CR, CT, sd);
-  const g = c.createLinearGradient(0, a[1], 0, b[1]);
-  g.addColorStop(0, 'rgba(0,0,0,.85)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-  c.beginPath();
-  [P(CL, CT), P(CR, CT), P(CR, CT, sd), P(CL, CT, sd)].forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
-  c.closePath(); c.fillStyle = g; c.fill();
-  ejLine(c, P(CL + 4, CT, d - 1), P(CR - 4, CT, d - 1), '#55507A', 2);
-  ejPoly(c, [P(CL, CT, d), P(CR, CT, d), P(CR, CB, d), P(CL, CB, d)], '#100E18', 2.4);
-  ejPoly(c, [P(CL + 22, CT + 8, d), P(CR - 22, CT + 8, d), P(CR - 22, CB - 8, d), P(CL + 22, CB - 8, d)], '#F2EFE9', 1.4);
-  ejPoly(c, [P(CL + 22, CT + 8, d), P(CR - 22, CT + 8, d), P(CR - 22, CT + 13, d), P(CL + 22, CT + 13, d)], CYAN, 0);
-  const k = 1 + d * PERSP;
-  ejText(c, title, P(cx0, CB - 13, d), 14 * k, '#1A1030', { bold: true, spacing: 3, center: true, fitWidth: (CR - CL - 60) * k });
-  ejLine(c, P(CL + 6, CT + 4, d), P(CL + 6, CB - 4, d), '#3E3A5C', 2);
-}
-
-function ejPaint(c, t0, title, accent) {
-  c.save();
+function ejDrawTitle(c, t0, title) {
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.clearRect(0, 0, c.canvas.width, c.canvas.height);
-  c.scale(c.canvas.width / 640, c.canvas.height / 340);
   const t = t0 < 1.04 ? t0 : t0 + 1.01;
-  let osd = 'PLAY ▶', osdColor = CYAN, led = true, sx = 0, sy = 0, flap = 0, d = -40;
-  if (t >= 0.05) {
-    osd = Math.floor(t * 5) % 2 === 1 ? '⏏ EJECT' : '';
-    osdColor = YELLOW;
-    led = Math.floor(t * 8) % 2 === 0;
-  }
-  const ejPressed = t > 0.03 && t < 0.3;
+  let d = -40, sx = 0, sy = 0;
   if (t > 0.6 && t < 2.15) { sx = Math.sin(t * 97) * 0.45; sy = Math.sin(t * 71) * 0.25; }
   if (t >= 2.05 && t < 2.25) d = -40 + 40 * ((t - 2.05) / 0.2);
-  if (t >= 2.2) flap = Math.min(1, (t - 2.2) / 0.1);
   if (t >= 2.25 && t < 2.85) d = DEPTH * outCurve((t - 2.25) / 0.6);
   if (t >= 2.85) { const r = t - 2.85; d = DEPTH * (1 + 0.03 * Math.sin(r * 28) * Math.exp(-r * 10)); }
   if (t >= 2.25 && t < 2.3) sy += 1.8;
   if (t >= 2.55 && t < 2.59) sy += 1.0;
-  if (t >= 2.95) { osd = '— — : — —'; osdColor = '#9C8FB8'; led = false; }
+  if (d < 0) return;
+  // Fondu au noir de la fin, comme la vidéo.
+  const dark = Math.max(0, Math.min(1, (t0 - 2.0) / 0.35));
+  c.globalAlpha = 1 - dark * dark;
+  c.scale(c.canvas.width / 640, c.canvas.height / 340);
   c.translate(sx, sy);
-  ejVcr(c, osd, osdColor, led, ejPressed, accent);
-  ejCassette(c, d, title);
-  ejFlap(c, flap);
-  c.restore();
+  const k = 1 + d * PERSP;
+  const at = P(cx0, CB - 13, d);
+  const size = 14 * k;
+  c.font = `700 ${size}px 'Cascadia Mono', Consolas, monospace`;
+  if ('letterSpacing' in c) c.letterSpacing = '3px';
+  const w = c.measureText(title).width + (('letterSpacing' in c) ? 0 : 3 * title.length);
+  const fit = (CR - CL - 60) * k;
+  c.translate(at[0], at[1]);
+  if (w > fit) c.scale(fit / w, 1);
+  c.fillStyle = '#1A1030';
+  c.textBaseline = 'alphabetic';
+  c.fillText(title, -w / 2, 0);
 }
 
-/* Le son : par le mélangeur Web Audio (le Chromecast ne lit qu'un média à
-   la fois : un <audio> pendant que le film s'arrête restait muet). */
-let ejCtx = null, ejBuf = null;
-function ejPrepareSound() {
-  const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC || ejBuf) return;
-  try {
-    ejCtx = ejCtx || new AC();
-    fetch('eject.wav').then(r => r.arrayBuffer())
-      .then(b => new Promise((ok, ko) => ejCtx.decodeAudioData(b, ok, ko)))
-      .then(buf => { ejBuf = buf; }).catch(() => {});
-  } catch (_) {}
-}
-ejPrepareSound();
-function ejPlaySound() {
-  if (ejCtx && ejBuf) {
-    const go = () => { const s = ejCtx.createBufferSource(); s.buffer = ejBuf; s.connect(ejCtx.destination); s.start(0); };
-    if (ejCtx.state === 'suspended') ejCtx.resume().then(go, go); else go();
-    return;
-  }
-  try { const a = new Audio('eject.wav'); a.play().catch(() => {}); } catch (_) {}
-}
-
-let ejRun = 0;
+let ejecting = false, ejRun = 0;
 function eject(title) {
   setSearch(null);
   setInfo(null);
-  const e = $('eject'), cv = $('ejCanvas'), dark = $('ejDark');
-  const c = cv.getContext('2d');
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#FF4FD8';
+  if (!introStarted) startIntro(false, 'none');
   const name = (title || 'REWIND').toUpperCase();
-  e.classList.add('on');
-  ejPlaySound();
+  const cv = $('ejCanvas'), c = cv.getContext('2d');
+  ejecting = true;
+  document.body.classList.add('ejecting');
+  document.body.dataset.screen = 'idle';
+  intro.muted = false;
+  looping = true;
+  loopAt = EJECT_LEN;
+  playIntroAt(`${introName}_eject.mp4`, 0);
   const run = ++ejRun;
-  const t0 = performance.now();
-  const frame = now => {
+  const frame = () => {
     if (run !== ejRun) return;
-    const t = (now - t0) / 1000;
-    if (t >= EJ.dur) {
-      e.classList.remove('on');
-      e.style.opacity = '';
-      dark.style.opacity = '0';
-      show('idle');
+    const t = intro.currentTime;
+    if (t >= EJECT_LEN || (!intro.paused && intro.ended)) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, cv.width, cv.height);
+      ejecting = false;
+      document.body.classList.remove('ejecting');
+      filmPlayed = false;
+      updateStatus();
       return;
     }
-    const appear = 1 - Math.pow(1 - Math.min(1, t / EJ.fadeIn), 2);
-    const x = Math.max(0, Math.min(1, (t - EJ.fadeOutStart) / EJ.fadeOut));
-    e.style.opacity = String(appear);
-    dark.style.opacity = String(x * x);
-    ejPaint(c, t, name, accent);
+    ejDrawTitle(c, t, name);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -542,15 +471,17 @@ if (q.has('demo') || typeof cast === 'undefined') {
   pm.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => {
     applySkin(req.customData && req.customData.skin);
     const m = req.media && req.media.metadata;
-    loading(m && m.title);
+    // Changement de vitesse : neige VHS au lieu de l'écran de chargement.
+    if (Date.now() - searchAt < 3000 && document.body.dataset.screen !== 'idle') snowOn();
+    else loading(m && m.title);
     return req;
   });
 
-  pm.addEventListener(E.PLAYING, () => show('play'));
+  pm.addEventListener(E.PLAYING, () => { show('play'); setTimeout(snowOff, 150); });
   pm.addEventListener(E.PAUSE, () => show('pause'));
   for (const t of [E.ENDED, E.ERROR, E.MEDIA_FINISHED, E.REQUEST_STOP]) {
     // Pendant EJECT, l'écran titre revient à la fin de l'animation.
-    pm.addEventListener(t, () => { if (!$('eject').classList.contains('on')) show('idle'); });
+    pm.addEventListener(t, () => { if (!ejecting && !document.body.classList.contains('snow')) show('idle'); });
   }
 
   const o = new cast.framework.CastReceiverOptions();
