@@ -23,13 +23,14 @@
     background: #000; color: #fff;
     font-family: 'Cascadia Mono', Consolas, monospace;
   }
-  video {
+  video, canvas {
     position: absolute; top: 0; left: 0; width: 100%; height: 100%;
     background: #000; object-fit: contain;
   }
   /* L'animation et l'écran titre : par-dessus le film, sauf pendant le film. */
   body[data-screen="play"] .title-screen, body[data-screen="pause"] .title-screen { visibility: hidden; }
-  #intro.done { visibility: hidden; }
+  #still { display: none; }
+  #still.on { display: block; }
   .layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: none; }
   body[data-screen="idle"] #idle,
   body[data-screen="load"] #load,
@@ -71,8 +72,10 @@
 </head>
 <body data-screen="idle">
   <video id="v"></video>
-  <video id="loop" class="title-screen" playsinline preload="auto" muted loop></video>
+  <!-- Un seul lecteur pour l'animation puis la boucle : certains Chromecast
+       ne décodent qu'une vidéo à la fois (avec deux, rien ne jouait). -->
   <video id="intro" class="title-screen" playsinline preload="auto"></video>
+  <canvas id="still" class="title-screen"></canvas>
 
   <div id="idle" class="layer">
     <div class="status" id="status">Connexion…</div>
@@ -94,7 +97,8 @@
 const NS = 'urn:x-cast:com.rewind.skin';
 const $ = id => document.getElementById(id);
 const intro = $('intro');
-const loop = $('loop');
+const still = $('still');
+let loopSrc = '';
 
 /* Moment où REWIND claque et où l'écran titre apparaît (IntroTime.title). */
 const TITLE_AT = 2.75;
@@ -126,7 +130,7 @@ function applySkin(s) {
 function startIntro(neon, holiday) {
   introStarted = true;
   const name = `intro/${neon ? 'neon' : 'regular'}_${holiday}`;
-  loop.src = `${name}_loop.mp4`;
+  loopSrc = `${name}_loop.mp4`;
   intro.src = `${name}.mp4`;
   let go = false;
   const start = () => {
@@ -140,15 +144,28 @@ function startIntro(neon, holiday) {
   setTimeout(start, 4000);
 }
 
-/* Fin de l'animation : l'écran titre continue de bouger, en boucle. La
-   dernière image de l'animation reste jusqu'à ce que la boucle joue. */
+/* Fin de l'animation : l'écran titre continue de bouger, en boucle, dans le
+   même lecteur. La dernière image reste affichée (canvas) le temps que la
+   boucle démarre, sans écran noir. */
 let looping = false;
 function startLoop() {
   if (looping) return;
   looping = true;
-  loop.play().catch(() => {});
+  try {
+    if (intro.videoWidth) {
+      still.width = intro.videoWidth;
+      still.height = intro.videoHeight;
+      still.getContext('2d').drawImage(intro, 0, 0);
+      still.classList.add('on');
+    }
+  } catch (e) { /* tant pis : un instant de noir */ }
+  intro.muted = true;
+  intro.loop = true;
+  intro.src = loopSrc;
+  intro.play().catch(() => {});
+  updateStatus();
 }
-loop.addEventListener('playing', () => { intro.classList.add('done'); updateStatus(); });
+intro.addEventListener('playing', () => { if (looping) still.classList.remove('on'); });
 intro.addEventListener('ended', startLoop);
 
 /* Écran titre tout de suite (un film arrive pendant l'animation). */
@@ -173,8 +190,8 @@ intro.addEventListener('ended', updateStatus);
 function show(screen) {
   document.body.dataset.screen = screen;
   // Pendant le film, la boucle s'arrête (le Chromecast garde ses forces).
-  if (screen === 'play' || screen === 'pause') loop.pause();
-  else if (looping) loop.play().catch(() => {});
+  if (screen === 'play' || screen === 'pause') intro.pause();
+  else if (looping) intro.play().catch(() => {});
   updateStatus();
 }
 
