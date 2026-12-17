@@ -23,14 +23,12 @@
     background: #000; color: #fff;
     font-family: 'Cascadia Mono', Consolas, monospace;
   }
-  video, canvas {
+  video {
     position: absolute; top: 0; left: 0; width: 100%; height: 100%;
     background: #000; object-fit: contain;
   }
   /* L'animation et l'écran titre : par-dessus le film, sauf pendant le film. */
   body[data-screen="play"] .title-screen, body[data-screen="pause"] .title-screen { visibility: hidden; }
-  #still { display: none; }
-  #still.on { display: block; }
   .layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: none; }
   body[data-screen="idle"] #idle,
   body[data-screen="load"] #load,
@@ -72,10 +70,10 @@
 </head>
 <body data-screen="idle">
   <video id="v"></video>
-  <!-- Un seul lecteur pour l'animation puis la boucle : certains Chromecast
-       ne décodent qu'une vidéo à la fois (avec deux, rien ne jouait). -->
+  <!-- Un seul lecteur et un seul fichier pour l'animation puis la boucle :
+       le Chromecast ne décode qu'une vidéo à la fois, et changer de fichier
+       montrait du noir. -->
   <video id="intro" class="title-screen" playsinline preload="auto"></video>
-  <canvas id="still" class="title-screen"></canvas>
 
   <div id="idle" class="layer">
     <div class="status" id="status">Connexion…</div>
@@ -97,8 +95,7 @@
 const NS = 'urn:x-cast:com.rewind.skin';
 const $ = id => document.getElementById(id);
 const intro = $('intro');
-const still = $('still');
-let loopSrc = '';
+let loopAt = 5;
 
 /* Moment où REWIND claque et où l'écran titre apparaît (IntroTime.title). */
 const TITLE_AT = 2.75;
@@ -130,8 +127,8 @@ function applySkin(s) {
 function startIntro(neon, holiday) {
   introStarted = true;
   const name = `intro/${neon ? 'neon' : 'regular'}_${holiday}`;
-  loopSrc = `${name}_loop.mp4`;
-  intro.src = `${name}.mp4`;
+  loopAt = holiday === 'christmas' || holiday === 'halloween' ? 7 : 5;
+  intro.src = `${name}_full.mp4`;
   let go = false;
   const start = () => {
     if (go) return;
@@ -144,29 +141,21 @@ function startIntro(neon, holiday) {
   setTimeout(start, 4000);
 }
 
-/* Fin de l'animation : l'écran titre continue de bouger, en boucle, dans le
-   même lecteur. La dernière image reste affichée (canvas) le temps que la
-   boucle démarre, sans écran noir. */
+/* Un seul fichier : l'animation (avec son son), puis 44 s d'écran titre qui
+   bouge, sans raccord (…_full.mp4, tool/cast_intros.sh). À la fin, retour au
+   début de l'écran titre dans la même vidéo : jamais d'écran noir. */
 let looping = false;
-function startLoop() {
-  if (looping) return;
+function backToLoop() {
   looping = true;
-  try {
-    if (intro.videoWidth) {
-      still.width = intro.videoWidth;
-      still.height = intro.videoHeight;
-      still.getContext('2d').drawImage(intro, 0, 0);
-      still.classList.add('on');
-    }
-  } catch (e) { /* tant pis : un instant de noir */ }
-  intro.muted = true;
-  intro.loop = true;
-  intro.src = loopSrc;
+  intro.currentTime = loopAt;
   intro.play().catch(() => {});
   updateStatus();
 }
-intro.addEventListener('playing', () => { if (looping) still.classList.remove('on'); });
-intro.addEventListener('ended', startLoop);
+function startLoop() {
+  if (looping) return;
+  backToLoop();
+}
+intro.addEventListener('ended', backToLoop);
 
 /* Écran titre tout de suite (un film arrive pendant l'animation). */
 function skipIntro() {
