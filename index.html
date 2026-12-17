@@ -3,9 +3,10 @@
   Rewind · page du Chromecast (« Custom Receiver », Application ID 37D70095).
   Publiée sur https://yannickfrappier92-prog.github.io/rewind-cast/ .
   À la connexion, la télé joue la même animation de démarrage que Rewind sur
-  le PC (intro/<regular|neon>_<fête>.mp4, faites avec
-  test/preview/intro_video_test.dart), puis reste sur l'écran titre avec un
-  état en bas (« CONNEXION… », « PRÊT À CASTER »). Elle lit ensuite le flux
+  le PC (intro/<regular|neon>_<fête>.mp4, avec son son), puis l'écran titre
+  qui bouge en boucle (…_loop.mp4, 44 s sans raccord) ; vidéos faites par
+  tool/cast_intros.sh. En bas, un état (« CONNEXION… », « PRÊT À CASTER »).
+  Elle lit ensuite le flux
   envoyé par Rewind sur le Wi-Fi de la maison.
   Aperçu dans un navigateur : index.html?demo=idle|load|pause&neon=1&h=christmas
 -->
@@ -27,7 +28,8 @@
     background: #000; object-fit: contain;
   }
   /* L'animation et l'écran titre : par-dessus le film, sauf pendant le film. */
-  body[data-screen="play"] #intro, body[data-screen="pause"] #intro { visibility: hidden; }
+  body[data-screen="play"] .title-screen, body[data-screen="pause"] .title-screen { visibility: hidden; }
+  #intro.done { visibility: hidden; }
   .layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: none; }
   body[data-screen="idle"] #idle,
   body[data-screen="load"] #load,
@@ -69,7 +71,8 @@
 </head>
 <body data-screen="idle">
   <video id="v"></video>
-  <video id="intro" playsinline preload="auto"></video>
+  <video id="loop" class="title-screen" playsinline preload="auto" muted loop></video>
+  <video id="intro" class="title-screen" playsinline preload="auto"></video>
 
   <div id="idle" class="layer">
     <div class="status" id="status">Connexion…</div>
@@ -91,6 +94,7 @@
 const NS = 'urn:x-cast:com.rewind.skin';
 const $ = id => document.getElementById(id);
 const intro = $('intro');
+const loop = $('loop');
 
 /* Moment où REWIND claque et où l'écran titre apparaît (IntroTime.title). */
 const TITLE_AT = 2.75;
@@ -117,24 +121,45 @@ function applySkin(s) {
   if (!introStarted) startIntro(s.neon === true, holidays.includes(s.holiday) ? s.holiday : 'none');
 }
 
-/* L'animation de démarrage, dans le style et la fête de Rewind. */
+/* L'animation de démarrage, dans le style et la fête de Rewind. Elle part
+   quand elle est assez chargée (sinon elle saccade), 4 s au plus. */
 function startIntro(neon, holiday) {
   introStarted = true;
-  intro.src = `intro/${neon ? 'neon' : 'regular'}_${holiday}.mp4`;
-  const p = intro.play();
-  // Son refusé (navigateur) : l'animation joue quand même, sans le son.
-  if (p) p.catch(() => { intro.muted = true; intro.play().catch(() => {}); });
+  const name = `intro/${neon ? 'neon' : 'regular'}_${holiday}`;
+  loop.src = `${name}_loop.mp4`;
+  intro.src = `${name}.mp4`;
+  let go = false;
+  const start = () => {
+    if (go) return;
+    go = true;
+    const p = intro.play();
+    // Son refusé (navigateur) : l'animation joue quand même, sans le son.
+    if (p) p.catch(() => { intro.muted = true; intro.play().catch(() => {}); });
+  };
+  intro.addEventListener('canplaythrough', start, { once: true });
+  setTimeout(start, 4000);
 }
+
+/* Fin de l'animation : l'écran titre continue de bouger, en boucle. La
+   dernière image de l'animation reste jusqu'à ce que la boucle joue. */
+let looping = false;
+function startLoop() {
+  if (looping) return;
+  looping = true;
+  loop.play().catch(() => {});
+}
+loop.addEventListener('playing', () => { intro.classList.add('done'); updateStatus(); });
+intro.addEventListener('ended', startLoop);
 
 /* Écran titre tout de suite (un film arrive pendant l'animation). */
 function skipIntro() {
   if (!introStarted) startIntro(false, 'none');
+  intro.pause();
   intro.muted = true;
-  const end = () => { if (intro.duration) intro.currentTime = intro.duration - .05; intro.pause(); };
-  if (intro.readyState >= 1) end(); else intro.addEventListener('loadedmetadata', end, { once: true });
+  startLoop();
 }
 
-function titleShown() { return intro.ended || intro.currentTime >= TITLE_AT; }
+function titleShown() { return looping || intro.ended || intro.currentTime >= TITLE_AT; }
 
 function updateStatus() {
   const ready = titleShown();
@@ -147,6 +172,9 @@ intro.addEventListener('ended', updateStatus);
 
 function show(screen) {
   document.body.dataset.screen = screen;
+  // Pendant le film, la boucle s'arrête (le Chromecast garde ses forces).
+  if (screen === 'play' || screen === 'pause') loop.pause();
+  else if (looping) loop.play().catch(() => {});
   updateStatus();
 }
 
