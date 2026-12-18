@@ -66,7 +66,7 @@
   /* Pause : gros « ▌▌ PAUSE » par-dessus l'image. */
   #pause { background: rgba(5,3,8,.35); }
   #pause .big { position: absolute; left: 0; right: 0; top: 42%; text-align: center; font-size: 10vh; }
-  body.searching #pause { display: none; }
+  body.searching #pause, body.frozen #pause { display: none; }
 
   /* Affichages dessinés ici (plus incrustés dans la vidéo par le PC) :
      tout de suite, carrés égaux, couleurs du style choisi. */
@@ -88,20 +88,19 @@
   #vol .blocks i { width: 2.6vh; height: 3.6vh; background: rgba(255,255,255,.22); }
   #vol .blocks i.on { background: var(--second); box-shadow: 0 0 1vh var(--second); }
 
-  /* Changement de vitesse (◀◀ ▶▶ PLAY) : la télé recharge la vidéo ; au
-     lieu du noir, de la neige VHS avec les lignes, comme un magnétoscope
-     qui change de mode. */
+  /* Changement de vitesse, de position ou de piste : la vidéo repart d'un
+     nouveau flux. Pendant ce temps, la dernière image reste à l'écran
+     (figée, avec une ligne de tracking), jamais de noir. */
+  #freeze { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; display: none; background: #000; }
+  #freezeFx { position: absolute; inset: 0; z-index: 2; display: none; pointer-events: none; overflow: hidden; }
+  body.frozen #freeze, body.frozen #freezeFx { display: block; }
   /* Sous-titres envoyés par Rewind (texte) : blanc, contour noir, comme
      sur le PC ; remontent quand la barre du bas est affichée. */
   #subs { position: absolute; left: 6%; right: 6%; bottom: 8%; z-index: 3; text-align: center; pointer-events: none;
           font: 600 5vh 'Segoe UI', Roboto, 'Noto Sans', sans-serif; line-height: 1.22; color: #fff;
           text-shadow: 0 0 .25vh #000, .18vh .18vh 0 #000, -.18vh -.18vh 0 #000, .18vh -.18vh 0 #000, -.18vh .18vh 0 #000, 0 .35vh .8vh rgba(0,0,0,.8); }
   body.info #subs { bottom: 19%; }
-  body:not([data-screen="play"]):not([data-screen="pause"]) #subs, body.snow #subs, body.ejecting #subs { display: none; }
-  #snow { position: absolute; inset: 0; z-index: 4; display: none; background: #0b0a10; }
-  body.snow #snow { display: block; }
-  #snowCanvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; filter: blur(.6px); }
-  #snow .label { position: absolute; left: 4.5%; top: 6.5%; font-size: 7vh; }
+  body:not([data-screen="play"]):not([data-screen="pause"]) #subs, body.frozen #subs, body.ejecting #subs { display: none; }
   /* ◀◀ / ▶▶ : grain et lignes de tracking qui roulent, comme une cassette. */
   #search { display: none; }
   body.searching #search { display: block; }
@@ -122,6 +121,8 @@
 </head>
 <body data-screen="idle">
   <video id="v"></video>
+  <canvas id="freeze" width="1280" height="720"></canvas>
+  <div id="freezeFx"><div class="trk"></div></div>
   <!-- Un seul lecteur et un seul fichier pour l'animation puis la boucle :
        le Chromecast ne décode qu'une vidéo à la fois, et changer de fichier
        montrait du noir. -->
@@ -142,7 +143,6 @@
   </div>
 
   <div id="subs"></div>
-  <div id="snow"><canvas id="snowCanvas" width="160" height="90"></canvas><div class="grain"></div><div class="trk"></div><div class="trk b"></div><div class="label osd" id="snowLabel"></div></div>
 
   <div id="search" class="hud">
     <div class="grain"></div><div class="trk"></div><div class="trk b"></div>
@@ -322,37 +322,7 @@ function setVolume(v, muted) {
 }
 
 
-/* Neige VHS pendant que la télé recharge la vidéo (◀◀ ▶▶ PLAY). */
-let searchAt = 0, snowRun = 0, snowLabel = '';
-function snowOn() {
-  $('snowLabel').textContent = snowLabel;
-  if (document.body.classList.contains('snow')) return;
-  document.body.classList.add('snow');
-  const cv = $('snowCanvas'), c = cv.getContext('2d');
-  const img = c.createImageData(cv.width, cv.height);
-  const run = ++snowRun;
-  const frame = () => {
-    if (run !== snowRun) return;
-    const d = img.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const v = Math.random() * 255 | 0;
-      d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255;
-    }
-    c.putImageData(img, 0, 0);
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
-  // Jamais coincé : 12 s au plus.
-  setTimeout(() => { if (run === snowRun) snowOff(); }, 12000);
-}
-function snowOff() {
-  snowRun++;
-  document.body.classList.remove('snow');
-}
-
 function setSearch(label) {
-  searchAt = Date.now();
-  snowLabel = label || (lang === 'en' ? '▶ PLAY' : '▶ PLAY');
   document.body.classList.toggle('searching', !!label);
   $('searchLabel').textContent = label || '';
 }
@@ -418,9 +388,15 @@ function eject(title) {
   loopAt = EJECT_LEN;
   playIntroAt(`${introName}_eject.mp4`, 0);
   const run = ++ejRun;
-  const frame = () => {
+  // Le titre est redessiné pour chaque image de la vidéo, au temps exact de
+  // cette image (requestVideoFrameCallback) : il bouge avec la cassette.
+  // Avec currentTime, il prenait de l'avance ou du retard et tremblait.
+  const next = () => intro.requestVideoFrameCallback
+    ? intro.requestVideoFrameCallback(frame)
+    : requestAnimationFrame(() => frame());
+  const frame = (now, meta) => {
     if (run !== ejRun) return;
-    const t = intro.currentTime;
+    const t = meta ? meta.mediaTime : intro.currentTime;
     if (t >= EJECT_LEN || (!intro.paused && intro.ended)) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, cv.width, cv.height);
@@ -431,41 +407,162 @@ function eject(title) {
       return;
     }
     ejDrawTitle(c, t, name);
-    requestAnimationFrame(frame);
+    next();
   };
-  requestAnimationFrame(frame);
+  next();
+  // Jamais coincé si la vidéo s'arrête.
+  setTimeout(() => {
+    if (run !== ejRun || !ejecting) return;
+    ejRun++;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, cv.width, cv.height);
+    ejecting = false;
+    document.body.classList.remove('ejecting');
+    updateStatus();
+  }, 6000);
 }
 
 /* ---- Sous-titres texte envoyés par Rewind ----
-   Répliques [début ms, fin ms, texte], temps depuis le début du flux (celui
-   de la vidéo). Rewind les lit au fil du film, en avance sur l'image. */
-let cues = [], cueShown = '';
+   Toutes les pistes texte du film arrivent (« e2 » : 3e piste du film,
+   « x14 » : fichier à côté du film), en temps du film (ms) ; la page
+   affiche celle choisie : changer ou couper est instantané. */
+let tracks = {}, subTrack = null, cueShown = '';
 function setSubs(d) {
-  if (d.reset) { cues = []; cueShown = ''; $('subs').innerHTML = ''; }
-  if (d.cues) cues.push(...d.cues);
+  if (d.clear || d.reset === true) tracks = {};
+  if (d.reset === 'e') for (const k of Object.keys(tracks)) if (k[0] === 'e') delete tracks[k];
+  if (d.cues) {
+    // Ancienne version de Rewind : une seule piste, sans nom.
+    const k = d.track || '_';
+    (tracks[k] = tracks[k] || []).push(...d.cues);
+    if (!d.track) subTrack = '_';
+  }
 }
 function cueHtml(t) {
-  return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/&lt;(\/?)([ibu])&gt;/g, '<$1$2>')
+  return t.replace(/<(?!\/?[ibu]>)[^>]*>/gi, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/&lt;(\/?)([ibu])&gt;/gi, '<$1$2>')
     .replace(/\{[^}]*\}/g, '')
     .replace(/\n/g, '<br>');
 }
 setInterval(() => {
-  if (!cues.length) { if (cueShown) { cueShown = ''; $('subs').innerHTML = ''; } return; }
-  const t = $('v').currentTime * 1000;
-  const now = cues.filter(c => t >= c[0] && t < c[1]).map(c => c[2]).join('\n');
+  const list = subTrack && speed === 1 ? tracks[subTrack] : null;
+  let now = '';
+  if (list && list.length) {
+    const t = base + $('v').currentTime * 1000;
+    now = list.filter(c => t >= c[0] && t < c[1]).map(c => c[2]).join('\n');
+  }
   if (now !== cueShown) { cueShown = now; $('subs').innerHTML = cueHtml(now); }
 }, 100);
 
-function onMessage(d) {
+/* ---- La vidéo, lue par la page (pas par le lecteur de Google, qui
+   affichait par-dessus son titre, sa barre et « LIVE ») ----
+   Rewind envoie PLAY (adresse du flux, temps du film au début du flux,
+   vitesse) puis CTRL play / pause / stop ; la page lui renvoie STATE. */
+const v = $('v');
+let ctx = null, playId = 0, base = 0, speed = 1, switching = false, vState = 'idle';
+function report(state, detail) {
+  vState = state;
+  if (!ctx || !playId) return;
+  try {
+    ctx.sendCustomMessage(NS, undefined, { type: 'STATE', id: playId, state, time: v.currentTime || 0, detail });
+  } catch (_) {}
+}
+setInterval(() => { if (playId && vState !== 'idle') report(vState); }, 1000);
+
+let freezeTimer = 0;
+function freeze() {
+  const fz = $('freeze'), c = fz.getContext('2d');
+  try {
+    c.fillStyle = '#000';
+    c.fillRect(0, 0, fz.width, fz.height);
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (vw && vh) {
+      const k = Math.min(fz.width / vw, fz.height / vh), w = vw * k, h = vh * k;
+      c.drawImage(v, (fz.width - w) / 2, (fz.height - h) / 2, w, h);
+    }
+  } catch (_) {}
+  document.body.classList.add('frozen');
+  clearTimeout(freezeTimer);
+  freezeTimer = setTimeout(unfreeze, 15000);
+}
+function unfreeze() {
+  clearTimeout(freezeTimer);
+  document.body.classList.remove('frozen');
+}
+/* La nouvelle vidéo joue : l'image figée part dès sa 1re image affichée. */
+function unfreezeSoon() {
+  if (!document.body.classList.contains('frozen')) return;
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => unfreeze());
+  else setTimeout(unfreeze, 150);
+}
+const filmShown = () => ['play', 'pause'].includes(document.body.dataset.screen);
+
+function playStream(d) {
+  playId = Number(d.id) || 0;
+  base = Number(d.base) || 0;
+  speed = Number(d.speed) || 1;
+  if (filmShown()) freeze(); else loading(d.title);
+  switching = true;
+  report('buffering');
+  v.src = d.url;
+  v.play().catch(() => {});
+}
+function control(cmd) {
+  if (cmd === 'play') v.play().catch(() => {});
+  else if (cmd === 'pause') v.pause();
+  else if (cmd === 'stop') {
+    playId = 0;
+    vState = 'idle';
+    switching = true;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    unfreeze();
+    if (!ejecting) show('idle');
+  }
+}
+v.addEventListener('playing', () => {
+  switching = false;
+  report('playing');
+  show('play');
+  unfreezeSoon();
+});
+v.addEventListener('pause', () => {
+  if (switching || v.ended || !v.getAttribute('src')) return;
+  report('paused');
+  show('pause');
+});
+v.addEventListener('waiting', () => report('buffering'));
+v.addEventListener('ended', () => {
+  report('ended');
+  unfreeze();
+  if (!ejecting) show('idle');
+});
+v.addEventListener('error', () => {
+  if (!v.getAttribute('src')) return;
+  report('error', 'MEDIA_ERROR ' + (v.error ? v.error.code : ''));
+  unfreeze();
+  if (!ejecting) show('idle');
+});
+
+function onMessage(d, sender) {
   if (!d) return;
   switch (d.type) {
+    case 'PLAY': playStream(d); break;
+    case 'CTRL': control(d.cmd); break;
+    case 'SUBTRACK': subTrack = d.id || null; break;
     case 'INFO': setInfo(d.info); break;
     case 'VOLUME': setVolume(Number(d.volume) || 0, d.muted === true); break;
     case 'SEARCH': setSearch(d.label); break;
     case 'EJECT': eject(d.title); break;
     case 'SUBS': setSubs(d); break;
-    default: applySkin(d);
+    default:
+      applySkin(d);
+      // « Je sais lire la vidéo moi-même » : Rewind n'utilisera plus le
+      // lecteur de Google.
+      if (ctx && d.type === 'SKIN') {
+        try { ctx.sendCustomMessage(NS, sender, { type: 'HELLO', player: 1 }); } catch (_) {}
+      }
   }
 }
 
@@ -492,29 +589,27 @@ if (q.has('demo') || typeof cast === 'undefined') {
   } else if (d === 'eject') { skipIntro(); show('play'); setTimeout(() => eject('JOHN WICK'), 600); }
   else if (d !== 'idle') { skipIntro(); show(d); }
 } else {
-  const ctx = cast.framework.CastReceiverContext.getInstance();
+  ctx = cast.framework.CastReceiverContext.getInstance();
   const pm = ctx.getPlayerManager();
   const E = cast.framework.events.EventType;
   pm.setMediaElement($('v'));
 
-  ctx.addCustomMessageListener(NS, e => onMessage(e.data));
+  ctx.addCustomMessageListener(NS, e => onMessage(e.data, e.senderId));
   // Rewind envoie son habillage dès la connexion ; sans nouvelles, VHS.
   setTimeout(() => { if (!introStarted) startIntro(false, 'none'); }, 2500);
 
   pm.setMessageInterceptor(cast.framework.messages.MessageType.LOAD, req => {
     applySkin(req.customData && req.customData.skin);
     const m = req.media && req.media.metadata;
-    // Changement de vitesse : neige VHS au lieu de l'écran de chargement.
-    if (Date.now() - searchAt < 3000 && document.body.dataset.screen !== 'idle') snowOn();
-    else loading(m && m.title);
+    // Ancienne version de Rewind (lecteur de Google) : image figée pendant
+    // un changement de vitesse ou de position.
+    playId = 0;
+    if (filmShown()) freeze(); else loading(m && m.title);
     return req;
   });
-
-  pm.addEventListener(E.PLAYING, () => { show('play'); setTimeout(snowOff, 150); });
-  pm.addEventListener(E.PAUSE, () => show('pause'));
-  for (const t of [E.ENDED, E.ERROR, E.MEDIA_FINISHED, E.REQUEST_STOP]) {
+  for (const t of [E.MEDIA_FINISHED, E.REQUEST_STOP]) {
     // Pendant EJECT, l'écran titre revient à la fin de l'animation.
-    pm.addEventListener(t, () => { if (!ejecting && !document.body.classList.contains('snow')) show('idle'); });
+    pm.addEventListener(t, () => { if (!ejecting && !document.body.classList.contains('frozen')) show('idle'); });
   }
 
   const o = new cast.framework.CastReceiverOptions();
