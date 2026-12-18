@@ -388,15 +388,23 @@ function eject(title) {
   loopAt = EJECT_LEN;
   playIntroAt(`${introName}_eject.mp4`, 0);
   const run = ++ejRun;
-  // Le titre est redessiné pour chaque image de la vidéo, au temps exact de
-  // cette image (requestVideoFrameCallback) : il bouge avec la cassette.
-  // Avec currentTime, il prenait de l'avance ou du retard et tremblait.
-  const next = () => intro.requestVideoFrameCallback
-    ? intro.requestVideoFrameCallback(frame)
-    : requestAnimationFrame(() => frame());
-  const frame = (now, meta) => {
+  // Le temps de la vidéo (currentTime) n'avance que par à-coups sur la
+  // télé : le titre tremblait. On suit donc une horloge régulière, recalée
+  // sur la vidéo seulement si elle s'en écarte (départ, saccade).
+  let anchorT = 0, anchorAt = 0, started = false;
+  const next = () => requestAnimationFrame(frame);
+  const frame = now => {
     if (run !== ejRun) return;
-    const t = meta ? meta.mediaTime : intro.currentTime;
+    const ct = intro.currentTime;
+    if (!started) {
+      // Attend que la vidéo EJECT tourne vraiment (début du fichier).
+      if (intro.paused || ct <= 0 || ct > 1) { next(); return; }
+      started = true;
+      anchorT = ct;
+      anchorAt = now;
+    }
+    let t = anchorT + (now - anchorAt) / 1000;
+    if (Math.abs(ct - t) > 0.2 || intro.paused) { anchorT = ct; anchorAt = now; t = ct; }
     if (t >= EJECT_LEN || (!intro.paused && intro.ended)) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, cv.width, cv.height);
@@ -483,7 +491,7 @@ function freeze() {
   } catch (_) {}
   document.body.classList.add('frozen');
   clearTimeout(freezeTimer);
-  freezeTimer = setTimeout(unfreeze, 15000);
+  freezeTimer = setTimeout(unfreeze, 6000);
 }
 function unfreeze() {
   clearTimeout(freezeTimer);
@@ -492,9 +500,10 @@ function unfreeze() {
 /* La nouvelle vidéo joue : l'image figée part dès sa 1re image affichée. */
 function unfreezeSoon() {
   if (!document.body.classList.contains('frozen')) return;
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => unfreeze());
-  else setTimeout(unfreeze, 150);
+  setTimeout(unfreeze, 200);
 }
+// Filet : dès que la nouvelle vidéo avance, l'image figée part.
+v.addEventListener('timeupdate', () => { if (v.currentTime > 0.4 && !v.paused) unfreeze(); });
 const filmShown = () => ['play', 'pause'].includes(document.body.dataset.screen);
 
 function playStream(d) {
