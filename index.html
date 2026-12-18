@@ -94,6 +94,9 @@
   #freeze { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; display: none; background: #000; }
   #freezeFx { position: absolute; inset: 0; z-index: 2; display: none; pointer-events: none; overflow: hidden; }
   body.frozen #freeze, body.frozen #freezeFx { display: block; }
+  /* Neige de changement de chaîne (comme la télé de la page TV du PC). */
+  #snow { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; display: none; background: #000; }
+  body.zapping #snow { display: block; }
   /* Sous-titres envoyés par Rewind (texte) : blanc, contour noir, comme
      sur le PC ; remontent quand la barre du bas est affichée. */
   #subs { position: absolute; left: 6%; right: 6%; bottom: 8%; z-index: 3; text-align: center; pointer-events: none;
@@ -122,6 +125,7 @@
 <body data-screen="idle">
   <video id="v"></video>
   <canvas id="freeze" width="1280" height="720"></canvas>
+  <canvas id="snow" width="320" height="180"></canvas>
   <div id="freezeFx"><div class="trk"></div></div>
   <!-- Un seul lecteur et un seul fichier pour l'animation puis la boucle :
        le Chromecast ne décode qu'une vidéo à la fois, et changer de fichier
@@ -306,6 +310,8 @@ function setInfo(m) {
   $('iClock').textContent = m.clock || '';
   $('iChap').textContent = m.chapter || '';
   $('iLeft').textContent = m.left || '';
+  // Chaîne TV en direct : ni barre ni compteur, comme une vraie télé.
+  $('iProg').style.display = m.live ? 'none' : '';
   const done = Math.round((Number(m.done) || 0) * BLOCKS);
   [...$('iProg').children].forEach((b, i) => b.classList.toggle('on', i < done));
   box.classList.add('on');
@@ -391,7 +397,9 @@ function eject(title) {
   // Le temps de la vidéo (currentTime) n'avance que par à-coups sur la
   // télé : le titre tremblait. On suit donc une horloge régulière, recalée
   // sur la vidéo seulement si elle s'en écarte (départ, saccade).
-  let anchorT = 0, anchorAt = 0, started = false;
+  // Le temps de la vidéo n'est juste qu'au moment où il change : on ne
+  // corrige l'horloge qu'à ces moments-là, et en douceur (plus de sauts).
+  let anchorT = 0, anchorAt = 0, started = false, lastCt = -1;
   const next = () => requestAnimationFrame(frame);
   const frame = now => {
     if (run !== ejRun) return;
@@ -402,9 +410,16 @@ function eject(title) {
       started = true;
       anchorT = ct;
       anchorAt = now;
+      lastCt = ct;
     }
     let t = anchorT + (now - anchorAt) / 1000;
-    if (Math.abs(ct - t) > 0.2 || intro.paused) { anchorT = ct; anchorAt = now; t = ct; }
+    if (intro.paused) { anchorT = ct; anchorAt = now; t = ct; }
+    else if (ct !== lastCt) {
+      lastCt = ct;
+      const err = ct - t;
+      if (Math.abs(err) > 0.5) { anchorT = ct; anchorAt = now; t = ct; }
+      else { anchorT += err * 0.35; t += err * 0.35; }
+    }
     if (t >= EJECT_LEN || (!intro.paused && intro.ended)) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, cv.width, cv.height);
@@ -496,10 +511,52 @@ function freeze() {
 function unfreeze() {
   clearTimeout(freezeTimer);
   document.body.classList.remove('frozen');
+  // La neige reste au moins une demi-seconde, comme un vrai changement de
+  // chaîne.
+  const left = 500 - (performance.now() - snowSince);
+  if (left > 0 && document.body.classList.contains('zapping')) setTimeout(stopSnow, left); else stopSnow();
+}
+
+/* ---- Neige de changement de chaîne : quelques images de bruit faites
+   une fois, passées en boucle (léger pour la télé). */
+let snowFrames = null, snowRun = 0, snowSince = 0;
+function startSnow() {
+  const cv = $('snow'), c = cv.getContext('2d');
+  if (!snowFrames) {
+    snowFrames = [];
+    for (let f = 0; f < 6; f++) {
+      const img = c.createImageData(cv.width, cv.height), px = img.data;
+      for (let y = 0; y < cv.height; y++) {
+        // Lignes un peu plus claires ou sombres, comme une vraie neige.
+        const line = 0.75 + Math.random() * 0.4;
+        for (let x = 0; x < cv.width; x++) {
+          const g = Math.min(255, Math.random() * 255 * line) | 0, i = (y * cv.width + x) * 4;
+          px[i] = px[i + 1] = px[i + 2] = g; px[i + 3] = 255;
+        }
+      }
+      snowFrames.push(img);
+    }
+  }
+  const run = ++snowRun;
+  snowSince = performance.now();
+  document.body.classList.add('zapping');
+  let k = 0, last = 0;
+  const tick = now => {
+    if (run !== snowRun) return;
+    if (now - last > 33) { last = now; c.putImageData(snowFrames[k++ % snowFrames.length], 0, 0); }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  clearTimeout(freezeTimer);
+  freezeTimer = setTimeout(unfreeze, 6000);
+}
+function stopSnow() {
+  snowRun++;
+  document.body.classList.remove('zapping');
 }
 /* La nouvelle vidéo joue : l'image figée part dès sa 1re image affichée. */
 function unfreezeSoon() {
-  if (!document.body.classList.contains('frozen')) return;
+  if (!document.body.classList.contains('frozen') && !document.body.classList.contains('zapping')) return;
   setTimeout(unfreeze, 200);
 }
 // Filet : dès que la nouvelle vidéo avance, l'image figée part.
@@ -510,7 +567,8 @@ function playStream(d) {
   playId = Number(d.id) || 0;
   base = Number(d.base) || 0;
   speed = Number(d.speed) || 1;
-  if (filmShown()) freeze(); else loading(d.title);
+  if (d.fx === 'snow') { show('play'); startSnow(); }
+  else if (filmShown()) freeze(); else loading(d.title);
   switching = true;
   report('buffering');
   v.src = d.url;
